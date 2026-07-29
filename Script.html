@@ -1,0 +1,261 @@
+<!-- ===== Script.html ===== -->
+<script>
+  // 현재 학생 목록 캐시 (출결/상담/관찰의 대상 선택용)
+  var STUDENTS = [];
+
+  // 페이지 로드 시 모든 데이터 불러오기
+  document.addEventListener('DOMContentLoaded', function () {
+    setTodayDefaults();
+    loadStudents();
+    loadAttendance();
+    loadCounseling();
+    loadObservation();
+  });
+
+  // ---------- 탭 전환 ----------
+  function switchTab(tab) {
+    var btns = document.querySelectorAll('.tab-btn');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('active', btns[i].dataset.tab === tab);
+    }
+    var panels = document.querySelectorAll('.panel');
+    for (var j = 0; j < panels.length; j++) {
+      panels[j].classList.toggle('active', panels[j].id === 'panel-' + tab);
+    }
+  }
+
+  // ---------- 모달 ----------
+  function openModal(type) {
+    document.getElementById('modal-' + type).classList.add('open');
+  }
+  function closeModal(type) {
+    document.getElementById('modal-' + type).classList.remove('open');
+  }
+  // 오버레이 바깥 클릭 시 닫기
+  document.addEventListener('click', function (e) {
+    if (e.target.classList && e.target.classList.contains('modal-overlay')) {
+      e.target.classList.remove('open');
+    }
+  });
+
+  // 날짜 입력의 기본값을 오늘로
+  function setTodayDefaults() {
+    var t = new Date();
+    var iso = t.getFullYear() + '-' +
+      String(t.getMonth() + 1).padStart(2, '0') + '-' +
+      String(t.getDate()).padStart(2, '0');
+    var dates = document.querySelectorAll('input[type="date"]');
+    for (var i = 0; i < dates.length; i++) {
+      if (!dates[i].value) dates[i].value = iso;
+    }
+  }
+
+  // ---------- 폼 제출 ----------
+  function submitForm(event, type) {
+    event.preventDefault();
+    var form = document.getElementById('form-' + type);
+    var data = formToObject(form);
+    var btn = form.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    btn.textContent = '저장 중...';
+
+    var handlers = {
+      students: { fn: 'addStudent', after: renderStudents },
+      attendance: { fn: 'addAttendance', after: renderAttendance },
+      counseling: { fn: 'addCounseling', after: renderCounseling },
+      observation: { fn: 'addObservation', after: renderObservation }
+    };
+    var h = handlers[type];
+
+    google.script.run
+      .withSuccessHandler(function (rows) {
+        h.after(rows);
+        if (type === 'students') refreshStudentSelectors();
+        form.reset();
+        setTodayDefaults();
+        closeModal(type);
+        btn.disabled = false;
+        btn.textContent = '저장';
+        showToast('저장되었습니다');
+      })
+      .withFailureHandler(function (err) {
+        btn.disabled = false;
+        btn.textContent = '저장';
+        showToast('오류: ' + err.message);
+      })
+      [h.fn](data);
+  }
+
+  function formToObject(form) {
+    var obj = {};
+    var els = form.elements;
+    for (var i = 0; i < els.length; i++) {
+      if (els[i].name) obj[els[i].name] = els[i].value;
+    }
+    return obj;
+  }
+
+  // ---------- 데이터 로드 ----------
+  function loadStudents() {
+    google.script.run
+      .withSuccessHandler(function (rows) {
+        renderStudents(rows);
+        refreshStudentSelectors();
+      })
+      .withFailureHandler(showError('list-students'))
+      .getStudents();
+  }
+  function loadAttendance() {
+    google.script.run
+      .withSuccessHandler(renderAttendance)
+      .withFailureHandler(showError('list-attendance'))
+      .getAttendance();
+  }
+  function loadCounseling() {
+    google.script.run
+      .withSuccessHandler(renderCounseling)
+      .withFailureHandler(showError('list-counseling'))
+      .getCounseling();
+  }
+  function loadObservation() {
+    google.script.run
+      .withSuccessHandler(renderObservation)
+      .withFailureHandler(showError('list-observation'))
+      .getObservation();
+  }
+
+  function showError(listId) {
+    return function (err) {
+      document.getElementById(listId).innerHTML =
+        '<div class="empty">불러오기 실패: ' + esc(err.message) + '</div>';
+    };
+  }
+
+  // ---------- 렌더링 ----------
+  function renderStudents(rows) {
+    STUDENTS = rows || [];
+    var el = document.getElementById('list-students');
+    if (!rows || rows.length === 0) {
+      el.innerHTML = '<div class="empty">등록된 학생이 없습니다.</div>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var gBadge = r['성별'] === '여' ? 'red' : 'blue';
+      html += '<div class="card">' +
+        '<div class="card-top">' +
+          '<span class="card-name">' + esc(r['번호']) + '번 ' + esc(r['이름']) + '</span>' +
+          '<span class="badge ' + (r['성별'] === '여' ? 'red' : '') + '">' + esc(r['성별']) + '</span>' +
+        '</div>' +
+        '<div class="card-meta">등록: ' + esc(r['등록일시']) + '</div>' +
+      '</div>';
+    }
+    el.innerHTML = html;
+  }
+
+  function statusBadgeClass(status) {
+    if (status === '출석') return 'green';
+    if (status === '결석') return 'red';
+    if (status === '지각' || status === '조퇴' || status === '결과') return 'yellow';
+    return 'gray';
+  }
+
+  function renderAttendance(rows) {
+    var el = document.getElementById('list-attendance');
+    if (!rows || rows.length === 0) {
+      el.innerHTML = '<div class="empty">출결 기록이 없습니다.</div>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      html += '<div class="card">' +
+        '<div class="card-top">' +
+          '<span class="card-name">' + esc(r['학생']) + '</span>' +
+          '<span class="badge ' + statusBadgeClass(r['상태']) + '">' + esc(r['상태']) + '</span>' +
+          '<span class="card-sub">' + esc(r['날짜']) + '</span>' +
+        '</div>' +
+        (r['사유'] ? '<div class="card-body">사유: ' + esc(r['사유']) + '</div>' : '') +
+      '</div>';
+    }
+    el.innerHTML = html;
+  }
+
+  function renderCounseling(rows) {
+    var el = document.getElementById('list-counseling');
+    if (!rows || rows.length === 0) {
+      el.innerHTML = '<div class="empty">상담 기록이 없습니다.</div>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      html += '<div class="card">' +
+        '<div class="card-top">' +
+          '<span class="card-name">' + esc(r['대상']) + '</span>' +
+          '<span class="badge">' + esc(r['카테고리']) + '</span>' +
+          '<span class="card-sub">' + esc(r['날짜']) + '</span>' +
+        '</div>' +
+        '<div class="card-body">' + esc(r['내용']) + '</div>' +
+      '</div>';
+    }
+    el.innerHTML = html;
+  }
+
+  function renderObservation(rows) {
+    var el = document.getElementById('list-observation');
+    if (!rows || rows.length === 0) {
+      el.innerHTML = '<div class="empty">관찰 기록이 없습니다.</div>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      html += '<div class="card">' +
+        '<div class="card-top">' +
+          '<span class="card-name">' + esc(r['대상']) + '</span>' +
+          '<span class="card-sub">' + esc(r['날짜']) + '</span>' +
+        '</div>' +
+        '<div class="card-body">' + esc(r['내용']) + '</div>' +
+      '</div>';
+    }
+    el.innerHTML = html;
+  }
+
+  // 출결/상담/관찰 모달의 학생 선택 드롭다운 갱신
+  function refreshStudentSelectors() {
+    var selects = ['att-student', 'coun-target', 'obs-target'];
+    var options = '<option value="">학생 선택</option>';
+    for (var i = 0; i < STUDENTS.length; i++) {
+      var s = STUDENTS[i];
+      var label = s['번호'] + '번 ' + s['이름'];
+      options += '<option value="' + esc(label) + '">' + esc(label) + '</option>';
+    }
+    for (var j = 0; j < selects.length; j++) {
+      var sel = document.getElementById(selects[j]);
+      if (sel) sel.innerHTML = options;
+    }
+  }
+
+  // ---------- 유틸 ----------
+  function esc(v) {
+    if (v === null || v === undefined) return '';
+    return String(v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  var toastTimer;
+  function showToast(msg) {
+    var t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      t.classList.remove('show');
+    }, 2200);
+  }
+</script>

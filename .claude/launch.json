@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "on-morning-dev",
+      "runtimeExecutable": "C:\\Users\\USER\\on-morning-dev.bat",
+      "runtimeArgs": [],
+      "port": 3001
+    },
+    {
+      "name": "coursewave-static",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [".claude/static-server.js"],
+      "port": 8799
+    }
+  ]
+}
