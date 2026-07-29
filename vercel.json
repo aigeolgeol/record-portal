@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/", "destination": "/온라인에서_글쓰기_코스웨어.html" }
+  ]
+}
